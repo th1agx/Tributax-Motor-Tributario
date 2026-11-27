@@ -4,8 +4,8 @@ import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 /** Um adapter recebe o pool compartilhado da aplicação ou, em CLIs/testes, a URL. */
 export type DbSource = pg.Pool | string;
 
-export function createPool(databaseUrl: string): pg.Pool {
-  const pool = new pg.Pool({ connectionString: databaseUrl });
+export function createPool(databaseUrl: string, options: pg.PoolConfig = {}): pg.Pool {
+  const pool = new pg.Pool({ ...options, connectionString: databaseUrl });
   // conexão ociosa derrubada pelo servidor não pode derrubar o processo
   pool.on("error", (e) => console.error("[postgres] erro em conexão ociosa:", e.message));
   return pool;

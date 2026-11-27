@@ -149,11 +149,14 @@ export class TaxDecisionsController {
 
     // Decisão POR ITEM (auditoria 2.6): cada linha é decidida isoladamente —
     // itemId real, base e alíquotas por item; regra de NCM afeta só o item.
+    // uma consulta ao catálogo por requisição: a data da operação é a mesma
+    // para todos os itens
+    const rules = await this.ruleSource.loadRules(mapped.ctx);
     let rulesetHash = "";
     const itemResults: { itemId: string; taxes: TaxItem[] }[] = [];
     for (const item of mapped.ctx.items) {
       const itemCtx = { ...mapped.ctx, items: [item] };
-      const t = await resolveItemTaxes(itemCtx, this.ruleSource);
+      const t = resolveItemTaxes(itemCtx, rules);
       rulesetHash = t.icms.icms.rulesetHash;
 
       const taxes: TaxItem[] = [toTaxItem("ICMS", collect(t.icms.icms), mapped.ctx.regime)];

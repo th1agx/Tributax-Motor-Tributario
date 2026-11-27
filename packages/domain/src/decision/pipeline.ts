@@ -74,7 +74,7 @@ export function calculate(input: PipelineInput): TaxDecision {
     if (!rule.validity.contains(ctx.asOfDate)) continue;
     if (rule.status !== "ACTIVE") continue;
     try {
-      compiled.set(rule.id, { rule, spec: compile(rule.condition) });
+      compiled.set(rule.id, { rule, spec: compiledSpec(rule) });
       candidates.push(rule);
     } catch (e) {
       warnings.push(`regra ${rule.id} v${rule.version} não carregou: ${(e as Error).message}`);
@@ -160,6 +160,24 @@ export function calculate(input: PipelineInput): TaxDecision {
     trace,
     warnings,
   };
+}
+
+/**
+ * Regras e conjuntos de regras são imutáveis (uma mudança gera objeto novo),
+ * então o que se deriva deles é calculado uma vez e reaproveitado: sem isso,
+ * cada tributo de cada item recompilaria as condições e refaria o hash do
+ * catálogo inteiro.
+ */
+const specCache = new WeakMap<TaxRule, Spec>();
+const hashCache = new WeakMap<readonly TaxRule[], string>();
+
+function compiledSpec(rule: TaxRule): Spec {
+  let spec = specCache.get(rule);
+  if (!spec) {
+    spec = compile(rule.condition);
+    specCache.set(rule, spec);
+  }
+  return spec;
 }
 
 /**
@@ -281,6 +299,15 @@ function applyBasisEffects(rule: TaxRule, basis: Money): Money {
 
 /** Hash determinístico do snapshot de regras (reprodutibilidade, ADR-007). */
 function rulesetHash(rules: readonly TaxRule[]): string {
+  let hash = hashCache.get(rules);
+  if (hash === undefined) {
+    hash = computeRulesetHash(rules);
+    hashCache.set(rules, hash);
+  }
+  return hash;
+}
+
+function computeRulesetHash(rules: readonly TaxRule[]): string {
   // status entra no canonical (auditoria 2.10): ACTIVE→DRAFT muda o resultado
   // e o hash precisa refletir; priority/version como números canônicos
   // (o schema Postgres os guarda como text — "1" e 1 têm o mesmo hash aqui).

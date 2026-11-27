@@ -1,8 +1,7 @@
-import { Controller, Get, Header, Headers, NotFoundException, Redirect, Req, Res } from "@nestjs/common";
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { Controller, Get, Header, Headers, Inject, NotFoundException, Optional, Redirect, Req, Res } from "@nestjs/common";
 import path from "node:path";
 import { Public } from "../auth/api-key.guard.js";
+import { diskDocs, DOCS_FILES, type DocsFiles } from "./docs-files.js";
 
 /**
  * Documentação viva + padrão llms.txt (llmstxt.org), como a NFe.io:
@@ -15,11 +14,15 @@ import { Public } from "../auth/api-key.guard.js";
  * Tudo @Public: documentação nunca exige API key.
  */
 
-const DOCS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../docs");
-
 @Controller("/")
 @Public()
 export class DocsController {
+  private readonly files: DocsFiles;
+
+  constructor(@Optional() @Inject(DOCS_FILES) files?: DocsFiles) {
+    this.files = files ?? diskDocs();
+  }
+
   /** Raiz → documentação humana (Swagger UI). */
   @Get()
   @Redirect("/docs", 302)
@@ -27,7 +30,7 @@ export class DocsController {
 
   @Get("openapi.yaml")
   openapi(): Promise<string> {
-    return readFile(path.join(DOCS_DIR, "openapi.yaml"), "utf-8");
+    return this.files.read("openapi.yaml");
   }
 
   /** Site de documentação; Accept: text/markdown devolve a visão geral em MD. */
@@ -37,7 +40,7 @@ export class DocsController {
     if (accept?.includes("text/markdown")) {
       return this.markdownPage("llms-overview.md");
     }
-    return readFile(path.join(DOCS_DIR, "site", "index.html"), "utf-8");
+    return this.files.read("site/index.html");
   }
 
   /** Swagger UI (interface interativa do OpenAPI). */
@@ -58,23 +61,21 @@ export class DocsController {
   @Get("llms.txt")
   @Header("content-type", "text/plain; charset=utf-8")
   llmsIndex(): Promise<string> {
-    return buildLlmsTxt();
+    return buildLlmsTxt(this.files);
   }
 
   @Get("docs/llms.txt")
   @Header("content-type", "text/plain; charset=utf-8")
   docsLlmsIndex(): Promise<string> {
-    return buildLlmsTxt();
+    return buildLlmsTxt(this.files);
   }
 
   @Get("llms-full.txt")
   @Header("content-type", "text/plain; charset=utf-8")
   async llmsFull(): Promise<string> {
-    const files = await listDocs();
     const parts: string[] = [];
-    for (const f of files) {
-      const content = await readFile(path.join(DOCS_DIR, f), "utf-8");
-      parts.push(`# ${f}\n\n${content}`);
+    for (const f of await listPages(this.files)) {
+      parts.push(`# ${f}\n\n${await this.files.read(f)}`);
     }
     return parts.join("\n\n---\n\n");
   }
@@ -87,14 +88,13 @@ export class DocsController {
   ): Promise<string> {
     const rel = req.params["0"] ?? ""; // Express 4: wildcard posicional
     if (rel.startsWith("site/")) {
-      const safe = path.normalize(rel).replace(/^([.][.][/\\])+/, "");
-      const target = path.join(DOCS_DIR, safe);
-      if (!target.startsWith(path.join(DOCS_DIR, "site"))) {
+      const safe = safePath(rel);
+      if (!safe.startsWith("site/")) {
         throw new NotFoundException({ error: "NOT_FOUND", message: "asset ausente" });
       }
       try {
-        res.setHeader("content-type", contentTypeOf(target));
-        return await readFile(target, "utf-8");
+        res.setHeader("content-type", contentTypeOf(safe));
+        return await this.files.read(safe);
       } catch {
         throw new NotFoundException({ error: "NOT_FOUND", message: `asset não encontrado: ${rel}` });
       }
@@ -105,32 +105,26 @@ export class DocsController {
 
   private async markdownPage(rel: string | undefined): Promise<string> {
     if (!rel) throw new NotFoundException({ error: "NOT_FOUND", message: "página ausente" });
-    const safe = path.normalize(rel).replace(/^([.][.][/\\])+/, "");
-    const target = path.join(DOCS_DIR, safe);
-    if (!target.startsWith(DOCS_DIR) || !target.endsWith(".md")) {
+    const safe = safePath(rel);
+    if (!safe.endsWith(".md")) {
       throw new NotFoundException({ error: "NOT_FOUND", message: "só há páginas .md" });
     }
     try {
-      return await readFile(target, "utf-8");
+      return await this.files.read(safe);
     } catch {
       throw new NotFoundException({ error: "NOT_FOUND", message: `página não encontrada: ${rel}` });
     }
   }
 }
 
-/** Índice de todas as páginas .md de docs/ (recursivo, separador normalizado). */async function listDocs(): Promise<readonly string[]> {
-  const { readdir } = await import("node:fs/promises");
-  const out: string[] = [];
-  async function walk(dir: string, prefix: string): Promise<void> {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name === "site") continue; // site humano, não índice llms
-      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) await walk(path.join(dir, entry.name), rel);
-      else if (entry.name.endsWith(".md")) out.push(rel);
-    }
-  }
-  await walk(DOCS_DIR, "");
-  return out.sort();
+/** Caminho relativo normalizado, que nunca sobe acima de docs/. */
+function safePath(rel: string): string {
+  return path.posix.normalize(`/${rel.replaceAll("\\", "/")}`).slice(1);
+}
+
+/** Índice de todas as páginas .md (o site humano fica fora do índice llms). */
+async function listPages(files: DocsFiles): Promise<readonly string[]> {
+  return (await files.list()).filter((f) => f.endsWith(".md") && !f.split("/").includes("site"));
 }
 
 /** Content-type mínimo para os assets estáticos do site de documentação. */
@@ -164,11 +158,10 @@ function firstParagraphOf(content: string): string {
   return "";
 }
 
-async function buildLlmsTxt(): Promise<string> {
-  const files = await listDocs();
+async function buildLlmsTxt(files: DocsFiles): Promise<string> {
   const entries = [] as { file: string; title: string; description: string }[];
-  for (const f of files) {
-    const content = await readFile(path.join(DOCS_DIR, f), "utf-8");
+  for (const f of await listPages(files)) {
+    const content = await files.read(f);
     const fm = frontmatterOf(content, f);
     entries.push({ file: f, title: fm.title, description: fm.description || firstParagraphOf(content) });
   }

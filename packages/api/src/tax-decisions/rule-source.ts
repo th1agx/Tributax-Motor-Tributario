@@ -19,8 +19,11 @@ export function generatedCatalog(): readonly TaxRule[] {
 }
 
 export class GeneratedRuleSource implements RuleSource {
+  private catalog: readonly TaxRule[] | undefined;
+
   async loadRules(_ctx: FiscalContext): Promise<readonly TaxRule[]> {
-    return generatedCatalog();
+    this.catalog ??= generatedCatalog();
+    return this.catalog;
   }
 }
 
@@ -102,16 +105,13 @@ export interface ItemTaxes {
 }
 
 /**
- * Resolução POR ITEM (auditoria 2.6): carrega as regras UMA vez (data da
- * operação) e decide cada item isoladamente — base e predicados de item
- * referem-se àquele item. Uma regra por NCM (ex.: IPI medicamento zero)
- * afeta só o item daquele NCM, não a nota inteira.
+ * Resolução POR ITEM (auditoria 2.6): cada item é decidido isoladamente —
+ * base e predicados de item referem-se àquele item. Uma regra por NCM (ex.:
+ * IPI medicamento zero) afeta só o item daquele NCM, não a nota inteira.
+ * As regras (vigentes na data da operação) são carregadas UMA vez por
+ * requisição por quem chama.
  */
-export async function resolveItemTaxes(
-  itemCtx: FiscalContext,
-  source: RuleSource,
-): Promise<ItemTaxes> {
-  const rules = await source.loadRules(itemCtx);
+export function resolveItemTaxes(itemCtx: FiscalContext, rules: readonly TaxRule[]): ItemTaxes {
   return {
     icms: calculateIcmsWith(itemCtx, rules),
     federal: calculatePisCofinsWith(itemCtx, rules),

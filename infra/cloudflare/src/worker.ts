@@ -1,75 +1,75 @@
-import { Container, getContainer } from "@cloudflare/containers";
+import { httpServerHandler } from "cloudflare:node";
+import { createApp } from "../../../packages/api/dist/app.js";
+import { compose } from "../../../packages/api/dist/composition.js";
+import { DOCS } from "../generated/docs.js";
 
 /**
- * Borda do Tributax na Cloudflare: o Worker recebe a requisição e a encaminha
- * à API (a mesma imagem do Dockerfile da raiz) rodando em um Container.
- * Nenhuma regra de negócio mora aqui.
+ * Tributax em Cloudflare Workers: a mesma aplicação NestJS do processo Node,
+ * atendendo pelo servidor node:http do runtime. O Postgres é alcançado pelo
+ * Hyperdrive. Passo a passo em docs/deploy-cloudflare.md.
  */
 interface Env {
-  readonly API: DurableObjectNamespace<TributaxApi>;
-  // secrets (wrangler secret put) — nunca em "vars" nem na imagem
-  readonly DATABASE_URL?: string;
-  readonly TRIBUTAX_ADMIN_KEY?: string;
-  readonly TRIBUTAX_ADMIN_KEYS?: string;
-  readonly TRIBUTAX_AGENT_KEY?: string;
-  readonly TRIBUTAX_WEBHOOK_SECRET?: string;
-  // vars (wrangler.jsonc)
-  readonly RATE_LIMIT_RPM?: string;
-  readonly RATE_LIMIT_BURST?: string;
+  readonly HYPERDRIVE?: Hyperdrive;
 }
 
 const PORT = 3000;
 
-/**
- * Lista fechada do que entra no container: os modos de desenvolvimento
- * (TRIBUTAX_DEV_OPEN_AUTH, TRIBUTAX_ALLOW_IN_MEMORY) não têm como chegar lá.
- */
-const FORWARDED = [
-  "DATABASE_URL",
-  "TRIBUTAX_ADMIN_KEY",
-  "TRIBUTAX_ADMIN_KEYS",
-  "TRIBUTAX_AGENT_KEY",
-  "TRIBUTAX_WEBHOOK_SECRET",
-  "RATE_LIMIT_RPM",
-  "RATE_LIMIT_BURST",
-] as const;
-
-function containerEnv(env: Env): Record<string, string> {
-  const vars: Record<string, string> = { PORT: String(PORT), TRIBUTAX_TRUST_PROXY: "1" };
-  for (const name of FORWARDED) {
-    const value = env[name];
-    if (value) vars[name] = value;
-  }
-  return vars;
+async function start(hyperdrive: Hyperdrive): Promise<void> {
+  // os modos de desenvolvimento (sem autenticação, sem banco) não existem aqui
+  delete process.env.TRIBUTAX_DEV_OPEN_AUTH;
+  const env: NodeJS.ProcessEnv = { ...process.env, DATABASE_URL: hyperdrive.connectionString };
+  delete env.TRIBUTAX_ALLOW_IN_MEMORY;
+  const app = await createApp(await compose(env, { serverless: true }), {
+    async read(file) {
+      const content = Object.hasOwn(DOCS, file) ? DOCS[file] : undefined;
+      if (content === undefined) throw new Error(`documento inexistente: ${file}`);
+      return content;
+    },
+    async list() {
+      return Object.keys(DOCS).sort();
+    },
+  });
+  await app.listen(PORT);
 }
 
-export class TributaxApi extends Container<Env> {
-  override defaultPort = PORT;
-  // webhooks e rate limit vivem na memória do processo: dormir os reinicia
-  override sleepAfter = "30m";
-  // o Postgres é externo (conexão TCP de saída)
-  override enableInternet = true;
-  override pingEndpoint = "container/openapi.yaml";
-  // lido no start do container: um secret alterado vale a partir do próximo start
-  override envVars = containerEnv(this.env);
-}
+// A aplicação é montada na primeira requisição de cada isolate: o NestJS gera
+// valores aleatórios ao iniciar, o que o Workers proíbe no escopo global.
+let ready: Promise<void> | undefined;
+
+const handler = httpServerHandler({ port: PORT }) as Required<Pick<ExportedHandler<Env>, "fetch">>;
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    if (!env.DATABASE_URL) {
+  async fetch(request, env, ctx) {
+    if (!env.HYPERDRIVE) {
       return Response.json(
-        { error: "NOT_CONFIGURED", message: "secret DATABASE_URL ausente no Worker" },
+        { error: "NOT_CONFIGURED", message: "binding HYPERDRIVE ausente no Worker" },
         { status: 503 },
       );
     }
-    // O rate limit da API usa o IP: quem o informa é a borda. O valor enviado
-    // pelo cliente é descartado.
+    if (new URL(request.url).pathname.toLowerCase().startsWith("/v1/webhooks")) {
+      // o registro de webhooks vive na memória do processo, e o Workers tem
+      // vários isolates sem memória comum: recusar é melhor que perder eventos
+      return Response.json(
+        { error: "NOT_SUPPORTED", message: "webhooks ainda não funcionam nesta hospedagem" },
+        { status: 501 },
+      );
+    }
+    if (!ready) {
+      // se a inicialização falhar, a próxima requisição tenta de novo
+      ready = start(env.HYPERDRIVE).catch((e: unknown) => {
+        ready = undefined;
+        throw e;
+      });
+      ctx.waitUntil(ready);
+    }
+    await ready;
+    // o rate limit usa o IP: quem o informa é a borda; o valor enviado pelo
+    // cliente é descartado
     const forwarded = new Request(request);
     forwarded.headers.delete("x-forwarded-for");
     const clientIp = request.headers.get("cf-connecting-ip");
     if (clientIp) forwarded.headers.set("x-forwarded-for", clientIp);
     forwarded.headers.set("x-forwarded-proto", "https");
-    // instância única: há estado em memória que não é compartilhado entre réplicas
-    return getContainer(env.API, "primary").fetch(forwarded);
+    return handler.fetch(forwarded as typeof request, env, ctx);
   },
 } satisfies ExportedHandler<Env>;

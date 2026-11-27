@@ -28,7 +28,19 @@ export interface Composition {
  * catálogo e perderia decisões). Sem DATABASE_URL, o modo em memória exige o
  * opt-in explícito TRIBUTAX_ALLOW_IN_MEMORY=1.
  */
-export async function compose(env: NodeJS.ProcessEnv = process.env): Promise<Composition> {
+export interface ComposeOptions {
+  /**
+   * Runtime sem processo persistente (Cloudflare Workers): uma conexão não pode
+   * passar de uma requisição para outra, e a inicialização não faz I/O — o
+   * pooling fica com o Hyperdrive e a checagem de schema não roda.
+   */
+  readonly serverless?: boolean;
+}
+
+export async function compose(
+  env: NodeJS.ProcessEnv = process.env,
+  options: ComposeOptions = {},
+): Promise<Composition> {
   assertKeySeparation();
   const url = env.DATABASE_URL;
   if (!url) {
@@ -51,22 +63,9 @@ export async function compose(env: NodeJS.ProcessEnv = process.env): Promise<Com
   }
 
   const infra = await import("@tributax/infrastructure");
-  const pool = infra.createPool(url); // um único pool para todos os adapters
-  try {
-    await infra.assertSchema(pool);
-    if (await infra.bypassesRowSecurity(pool)) {
-      console.warn(
-        "[tributax] a role do Postgres ignora Row Level Security — o isolamento depende só do filtro " +
-          "da aplicação; use uma role sem SUPERUSER/BYPASSRLS (docs/deploy.md)",
-      );
-    }
-  } catch (e) {
-    await pool.end().catch(() => {});
-    throw new Error(
-      `Postgres inacessível ou sem migrations: ${(e as Error).message} — ` +
-        "rode \"npx drizzle-kit migrate\" e \"node scripts/migrate-custom.mjs\"",
-    );
-  }
+  // um único pool para todos os adapters
+  const pool = infra.createPool(url, options.serverless ? { maxUses: 1 } : {});
+  if (!options.serverless) await checkDatabase(infra, pool);
 
   const ruleCatalog = new infra.PostgresRuleAdminStore(pool);
   const tenantStore = new infra.PostgresTenantStore(pool);
@@ -85,6 +84,28 @@ export async function compose(env: NodeJS.ProcessEnv = process.env): Promise<Com
     audit: new infra.PostgresAuditLog(pool),
     close: () => pool.end(),
   };
+}
+
+/** Boot: banco inacessível ou sem migrations derruba o processo. */
+async function checkDatabase(
+  infra: typeof import("@tributax/infrastructure"),
+  pool: ReturnType<typeof import("@tributax/infrastructure").createPool>,
+): Promise<void> {
+  try {
+    await infra.assertSchema(pool);
+    if (await infra.bypassesRowSecurity(pool)) {
+      console.warn(
+        "[tributax] a role do Postgres ignora Row Level Security — o isolamento depende só do filtro " +
+          "da aplicação; use uma role sem SUPERUSER/BYPASSRLS (docs/deploy.md)",
+      );
+    }
+  } catch (e) {
+    await pool.end().catch(() => {});
+    throw new Error(
+      `Postgres inacessível ou sem migrations: ${(e as Error).message} — ` +
+        "rode \"npx drizzle-kit migrate\" e \"node scripts/migrate-custom.mjs\"",
+    );
+  }
 }
 
 /** Concilia o port (resposta com asOfDate string) com o adapter de infra. */

@@ -7,3 +7,10 @@ coverage/
 .idea/
 .vscode/
 .neon
+
+# Cloudflare
+.wrangler/
+.dev.vars
+infra/cloudflare/generated/
+
+wrangler.log

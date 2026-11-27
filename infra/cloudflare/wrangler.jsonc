@@ -1,31 +1,30 @@
-// Tributax em Cloudflare Containers — passo a passo em docs/deploy-cloudflare.md
+// Tributax em Cloudflare Workers (plano gratuito) — docs/deploy-cloudflare.md
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "tributax-api",
   "main": "src/worker.ts",
   "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
-  "containers": [
-    {
-      "class_name": "TributaxApi",
-      // contexto do build = pasta do Dockerfile (a raiz do repositório)
-      "image": "../../Dockerfile",
-      // basic: 1/4 vCPU, 1 GiB de memória, 4 GB de disco
-      "instance_type": "basic",
-      // 1 enquanto webhooks e rate limit viverem em memória
-      "max_instances": 1
-      // mantenha o container perto do banco, ex.: "constraints": { "regions": ["SAM"] }
-    }
-  ],
-  "durable_objects": {
-    "bindings": [{ "name": "API", "class_name": "TributaxApi" }]
+  // antes de empacotar: embute a documentação (a API deve estar compilada)
+  "build": { "command": "node build-docs.mjs", "watch_dir": "src" },
+  "alias": {
+    // dependências opcionais do NestJS que a API não usa
+    "@nestjs/microservices": "./src/unused-module.ts",
+    "@nestjs/microservices/microservices-module": "./src/unused-module.ts",
+    "@nestjs/websockets/socket-module": "./src/unused-module.ts",
+    "class-validator": "./src/unused-module.ts",
+    "class-transformer": "./src/unused-module.ts",
+    "class-transformer/storage": "./src/unused-module.ts",
+    // o iconv-lite 0.4 (do Express 4) quebra na inicialização fora do Node
+    "iconv-lite": "./node_modules/iconv-lite/lib/index.js"
   },
-  "exports": {
-    "TributaxApi": { "type": "durable-object", "storage": "sqlite" }
-  },
-  // somente valores NÃO secretos; secrets entram com "wrangler secret put"
+  // somente valores NÃO secretos; secrets entram pelo painel
   "vars": {
+    "TRIBUTAX_TRUST_PROXY": "1",
     "RATE_LIMIT_RPM": "240",
     "RATE_LIMIT_BURST": "60"
-  }
+  },
+  // troque pelo ID criado no painel (Storage & Databases → Hyperdrive)
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000000" }]
 }

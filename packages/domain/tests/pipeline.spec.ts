@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { calculate } from "../src/decision/pipeline.js";
+import { icmsRuleCatalog } from "../src/tribute/icms.js";
 import type { TaxRule } from "../src/decision/tax-rule.js";
 import { DateRange } from "../src/shared/date-range.js";
 import { makeCtx } from "./helpers.js";
@@ -153,5 +154,27 @@ describe("pipeline — decisão com trace", () => {
     expect(phases).toContain("COMPUTATION");
     expect(phases).toContain("RESULT");
     expect(decision.engineVersion).toMatch(/^0\.1\.0/);
+  });
+});
+
+describe("rulesetHash com reaproveitamento", () => {
+  it("depende do conteúdo, não do objeto; uma regra alterada muda o hash", () => {
+    const rules = icmsRuleCatalog();
+    const ctx = {
+      asOfDate: new Date("2026-06-01T00:00:00Z"),
+      issuerState: "MG" as const,
+      recipientState: "SP" as const,
+      recipientRole: "CONTRIBUTOR" as const,
+      operationKind: "SALE_GOODS" as const,
+      fiscalDocumentType: "NFE" as const,
+      regime: "NORMAL" as const,
+      items: [{ id: "1", description: "x", quantity: 1, unitPriceCents: 1000 }],
+    };
+    const hashOf = (set: readonly TaxRule[]) => calculate({ ctx, rules: set, tribute: "ICMS" }).rulesetHash;
+    const first = hashOf(rules);
+
+    expect(hashOf(rules)).toBe(first);
+    expect(hashOf(rules.map((r) => ({ ...r })))).toBe(first);
+    expect(hashOf(rules.map((r, i) => (i === 0 ? { ...r, status: "DRAFT" as const } : r)))).not.toBe(first);
   });
 });

@@ -34,21 +34,23 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Conferir secrets
+      - name: Conferir configuração
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
           NEEDS_DATABASE: ${{ inputs.migrate || inputs.seed }}
+          HYPERDRIVE_ID: ${{ vars.HYPERDRIVE_ID }}
         run: |
           missing=""
           [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
           [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          echo "$HYPERDRIVE_ID" | grep -Eq '^[0-9a-f]{32}$' || missing="$missing HYPERDRIVE_ID(variável)"
           if [ "$NEEDS_DATABASE" = "true" ] && [ -z "$MIGRATION_DATABASE_URL" ]; then
             missing="$missing MIGRATION_DATABASE_URL"
           fi
           if [ -n "$missing" ]; then
-            echo "::error::secrets ausentes no repositório:$missing"
+            echo "::error::configuração ausente no repositório:$missing"
             exit 1
           fi
 
@@ -73,13 +75,14 @@ jobs:
         working-directory: packages/infrastructure
         run: npx tsx src/seed.ts
 
-      # o runner tem Docker: o wrangler constrói a imagem e a envia à Cloudflare
       - name: Deploy
         working-directory: infra/cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HYPERDRIVE_ID: ${{ vars.HYPERDRIVE_ID }}
         run: |
           npm ci
           npm run typecheck
+          sed -i "s/00000000000000000000000000000000/$HYPERDRIVE_ID/" wrangler.jsonc
           npx wrangler deploy
