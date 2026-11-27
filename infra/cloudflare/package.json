@@ -1,0 +1,21 @@
+{
+  "name": "tributax-cloudflare",
+  "private": true,
+  "type": "module",
+  "description": "Worker e configuração do Tributax em Cloudflare Containers",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "0.3.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261127.1",
+    "typescript": "5.9.3",
+    "wrangler": "4.168.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

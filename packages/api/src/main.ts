@@ -8,12 +8,9 @@ import { DocsController } from "./docs/docs.controller.js";
 import { setTenantStore } from "./auth/tenant-store.js";
 import { TenantsController, TENANT_ADMIN_STORE } from "./tenants/tenants.controller.js";
 import { WebhooksController } from "./webhooks/webhooks.controller.js";
-import { BrandedExceptionFilter } from "./branding.exception.filter.js";
 import { AUDIT_LOG } from "./audit/audit-log.js";
 import { compose } from "./composition.js";
-
-/** Comporta o máximo de itens de uma requisição com folga. */
-const BODY_LIMIT = "1mb";
+import { configureHttp } from "./http-setup.js";
 
 async function bootstrap(): Promise<void> {
   const deps = await compose();
@@ -31,8 +28,7 @@ async function bootstrap(): Promise<void> {
       ...(deps.tenantAdmin ? [{ provide: TENANT_ADMIN_STORE, useValue: deps.tenantAdmin }] : []),
     ],
   });
-  app.useBodyParser("json", { limit: BODY_LIMIT });
-  app.useGlobalFilters(new BrandedExceptionFilter());
+  configureHttp(app);
   app.enableShutdownHooks();
   await app.listen(Number(process.env.PORT ?? 3000));
 }

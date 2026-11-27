@@ -70,3 +70,30 @@ jobs:
 
       - name: Integration tests
         run: npm run test --workspace=@tributax/infrastructure
+
+      - name: Build da imagem (a mesma publicada na Cloudflare)
+        run: docker build -t tributax-api .
+      - name: A imagem sobe contra o banco migrado e exige API key
+        run: |
+          docker run -d --name api --network host -e DATABASE_URL="$DATABASE_URL" tributax-api
+          trap 'docker logs api' EXIT
+          curl -sSf --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:3000/openapi.yaml
+          status=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3000/v1/tax-simulations -H 'content-type: application/json' -d '{}')
+          test "$status" = "401"
+
+  worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Configuração do wrangler (sem publicar)
+        run: npx wrangler deploy --dry-run --containers-rollout=none

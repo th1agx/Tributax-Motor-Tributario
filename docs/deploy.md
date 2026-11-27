@@ -6,6 +6,8 @@ source_url: /docs/deploy.md
 
 # Guia de deploy
 
+> Migrando para a Cloudflare? Siga [deploy-cloudflare.md](/docs/deploy-cloudflare.md).
+
 Zero mudança de código: a API não conhece o provedor do banco (só
 `DATABASE_URL`), o Dockerfile já existe e as env vars estão documentadas no
 `.env.example`. Deploy é configuração.

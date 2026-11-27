@@ -1,0 +1,31 @@
+// Tributax em Cloudflare Containers — passo a passo em docs/deploy-cloudflare.md
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tributax-api",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "containers": [
+    {
+      "class_name": "TributaxApi",
+      // contexto do build = pasta do Dockerfile (a raiz do repositório)
+      "image": "../../Dockerfile",
+      // basic: 1/4 vCPU, 1 GiB de memória, 4 GB de disco
+      "instance_type": "basic",
+      // 1 enquanto webhooks e rate limit viverem em memória
+      "max_instances": 1
+      // mantenha o container perto do banco, ex.: "constraints": { "regions": ["SAM"] }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "API", "class_name": "TributaxApi" }]
+  },
+  "exports": {
+    "TributaxApi": { "type": "durable-object", "storage": "sqlite" }
+  },
+  // somente valores NÃO secretos; secrets entram com "wrangler secret put"
+  "vars": {
+    "RATE_LIMIT_RPM": "240",
+    "RATE_LIMIT_BURST": "60"
+  }
+}

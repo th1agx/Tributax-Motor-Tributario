@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/.dev.vars
+**/.wrangler
+# documentos internos: a pasta docs/ é servida publicamente pela API
+docs/auditoria-*
