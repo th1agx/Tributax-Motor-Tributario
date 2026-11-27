@@ -3,7 +3,8 @@ import type { RequestWithTenant } from "./tenant-store.js";
 
 /**
  * RateLimitGuard: token bucket por cliente (tenant quando autenticado,
- * IP caso contrário), sem dependências externas. Quota vem do tenant
+ * IP caso contrário — nunca um header não verificado, que o chamador poderia
+ * trocar a cada requisição para escapar do limite), sem dependências externas. Quota vem do tenant
  * (rpmQuota > 0) ou do RATE_LIMIT_RPM global. In-memory atende uma
  * instância; multi-instância pede Redis — evolução prevista.
  */
@@ -26,13 +27,7 @@ export class RateLimitGuard implements CanActivate {
     const tenant = req.tributaxTenant;
     const perMinute = tenant && tenant.rpmQuota > 0 ? tenant.rpmQuota : this.defaultPerMinute;
 
-    const key =
-      tenant?.id ??
-      req.headers["x-api-key"] ??
-      ((req.headers.authorization ?? "").replace(/^Bearer\s+/i, "") ||
-        req.ip ||
-        req.socket?.remoteAddress ||
-        "anon");
+    const key = tenant?.id ?? req.ip ?? req.socket?.remoteAddress ?? "anon";
 
     const now = Date.now();
     // evicção (auditoria §4): mapa sem teto cresce sem limite em instância

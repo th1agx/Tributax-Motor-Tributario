@@ -15,6 +15,8 @@ describe("API e2e — /v1/tax-decisions", () => {
   const ADMIN_KEY = "e2e-admin-key";
   process.env.TRIBUTAX_ADMIN_KEY = ADMIN_KEY;
   const adminSet = { "x-admin-key": ADMIN_KEY };
+  // sem guards de tenant neste módulo: tudo pertence ao tenant de desenvolvimento
+  process.env.TRIBUTAX_DEV_OPEN_AUTH = "1";
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({

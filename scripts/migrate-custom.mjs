@@ -1,5 +1,5 @@
 /**
- * Aplica as migrations custom (01_no_overlap, 02_pgvector, 03_tenants) via
+ * Aplica as migrations custom (drizzle/custom/*.sql, na ordem) via
  * node+pg — elimina a dependência de psql local. Uso:
  *   DATABASE_URL="postgres://..." node scripts/migrate-custom.mjs
  * Idempotente: todas as migrations usam IF NOT EXISTS / guardas.
@@ -16,7 +16,7 @@ if (!url) {
 }
 
 const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../packages/infrastructure/drizzle/custom");
-const files = ["01_no_overlap.sql", "02_pgvector.sql", "03_tenants.sql", "04_no_overlap_v2.sql"];
+const files = ["01_no_overlap.sql", "02_pgvector.sql", "03_tenants.sql", "04_no_overlap_v2.sql", "05_tenant_isolation.sql"];
 
 const pool = new pg.Pool({ connectionString: url });
 try {

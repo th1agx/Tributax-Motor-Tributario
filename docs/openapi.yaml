@@ -45,6 +45,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TaxCalculationResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
+        '409': { description: IDEMPOTENCY_KEY_REUSED - mesma x-idempotency-key com outro corpo }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /v1/tax-simulations:
@@ -109,7 +110,7 @@ paths:
     post:
       tags: [regras]
       summary: Propõe nova regra fiscal (nasce DRAFT; IA propõe AI_SUGGESTED)
-      security: [{ AdminKeyAuth: [] }]
+      security: [{ AdminKeyAuth: [] }, { AgentKeyAuth: [] }]
       requestBody:
         required: true
         content:
@@ -125,7 +126,7 @@ paths:
     get:
       tags: [regras]
       summary: Lista o catálogo (todos os status)
-      security: [{ AdminKeyAuth: [] }]
+      security: [{ AdminKeyAuth: [] }, { AgentKeyAuth: [] }]
       responses:
         '200':
           description: Catálogo
@@ -151,7 +152,6 @@ paths:
               properties:
                 version: { type: integer, minimum: 1 }
                 to: { type: string, enum: [DRAFT, REVIEW, APPROVED, ACTIVE, DEPRECATED, REVOKED] }
-                actor: { type: string, enum: [HUMAN, AI_AGENT], default: HUMAN }
       responses:
         '201':
           description: Regra atualizada
@@ -163,6 +163,7 @@ paths:
     get:
       tags: [regras]
       summary: Fila de triagem humana (propostas DRAFT/REVIEW, IA primeiro)
+      security: [{ AdminKeyAuth: [] }, { AgentKeyAuth: [] }]
       responses:
         '200':
           description: Fila com próximas transições por proposta
@@ -236,6 +237,7 @@ paths:
       tags: [administração]
       security: [{ AdminKeyAuth: [] }]
       summary: Registra URL para receber eventos (assinados com HMAC TRIBUTAX_WEBHOOK_SECRET)
+      description: tenantId é obrigatório quando events inclui decision.created.
       requestBody:
         required: true
         content:
@@ -245,6 +247,7 @@ paths:
               required: [url, events]
               properties:
                 url: { type: string, format: uri }
+                tenantId: { type: string, description: dono das decisões entregues }
                 events:
                   type: array
                   items: { type: string, enum: [decision.created, rule.proposal.created] }
@@ -268,7 +271,12 @@ components:
       type: apiKey
       in: header
       name: x-admin-key
-      description: TRIBUTAX_ADMIN_KEY - administração apenas
+      description: TRIBUTAX_ADMIN_KEY ou TRIBUTAX_ADMIN_KEYS - administração apenas
+    AgentKeyAuth:
+      type: apiKey
+      in: header
+      name: x-agent-key
+      description: TRIBUTAX_AGENT_KEY - agente de IA (lê o catálogo e cria DRAFT)
   responses:
     Unauthorized:
       description: API key ausente/inválida/inativa
@@ -303,7 +311,7 @@ components:
       type: object
       required: [correlationId, items]
       properties:
-        correlationId: { type: string, description: idempotência/tracing }
+        correlationId: { type: string, maxLength: 128, description: tracing }
         asOfDate: { type: string, format: date, description: default hoje; permite cálculo retroativo }
         context:
           type: object
@@ -340,6 +348,7 @@ components:
         items:
           type: array
           minItems: 1
+          maxItems: 990
           items: { $ref: '#/components/schemas/Item' }
         options:
           type: object
@@ -347,15 +356,16 @@ components:
             detailLevel: { type: string, enum: [SUMMARY, FULL_TRACE, EXPLANATION], default: SUMMARY }
     Item:
       type: object
+      required: [unitPrice]
       properties:
         id: { type: [string, integer] }
         description: { type: string }
-        quantity: { type: number, default: 1 }
+        quantity: { type: number, default: 1, exclusiveMinimum: 0, description: até 4 casas decimais }
         unitPrice:
           type: object
           required: [amount]
           properties:
-            amount: { type: integer, description: centavos }
+            amount: { type: integer, minimum: 0, description: centavos }
             currency: { type: string, default: BRL }
         classification:
           type: object

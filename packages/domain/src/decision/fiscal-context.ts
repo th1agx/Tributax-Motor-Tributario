@@ -2,6 +2,8 @@
  * FiscalContext — entrada normalizada e imutável de uma decisão fiscal.
  * É o alvo de avaliação de todas as specifications (payload-spec §3–§5).
  */
+import { integerDiv } from "../shared/money.js";
+
 export type Uf = "AC" | "AL" | "AM" | "AP" | "BA" | "CE" | "DF" | "ES" | "GO" | "MA" | "MG" | "MS" | "MT" | "PA" | "PB" | "PE" | "PI" | "PR" | "RJ" | "RN" | "RO" | "RR" | "RS" | "SC" | "SE" | "SP" | "TO";
 
 export type RecipientRole = "CONTRIBUTOR" | "NON_CONTRIBUTOR" | "FINAL_CONSUMER";
@@ -64,6 +66,20 @@ export function isInterstate(ctx: FiscalContext): boolean {
   return ctx.issuerState !== ctx.recipientState;
 }
 
+/** Casas decimais aceitas na quantidade comercial. */
+const QUANTITY_SCALE = 10_000;
+
+/**
+ * Valor bruto da linha em centavos: quantidade (até 4 casas) × preço
+ * unitário, arredondado POR LINHA (meio centavo para cima), antes de
+ * descontos. A conta é feita em inteiros para não herdar erro de ponto
+ * flutuante da quantidade fracionária (ADR-006).
+ */
+export function lineGrossCents(item: Pick<FiscalContextItem, "quantity" | "unitPriceCents">): number {
+  const scaled = Math.round(item.quantity * QUANTITY_SCALE) * item.unitPriceCents;
+  return integerDiv(scaled, QUANTITY_SCALE, "HALF_UP");
+}
+
 export function totalGoodsCents(ctx: FiscalContext): number {
-  return ctx.items.reduce((acc, i) => acc + i.quantity * i.unitPriceCents - (i.discountCents ?? 0), 0);
+  return ctx.items.reduce((acc, i) => acc + lineGrossCents(i) - (i.discountCents ?? 0), 0);
 }

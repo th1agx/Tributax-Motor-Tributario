@@ -1,10 +1,13 @@
-import { BadRequestException, Body, Controller, Get, Headers, Inject, InternalServerErrorException, Module, Optional, Param, Post, Res } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, Get, Headers, HttpException, Inject, InternalServerErrorException, Module, Optional, Param, Post, Req, Res } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
 import { randomUUID } from "node:crypto";
 import { ENGINE_VERSION, inferCfop, fiscalCodeFor, netStCents } from "@tributax/domain";
 import type { TaxDecision, FiscalContext } from "@tributax/domain";
 import { mapRequest, PayloadValidationError, type Inference } from "./tax-decision.mapper.js";
-import { InMemoryDecisionStore, type DecisionStore } from "./decision-store.js";
+import { InMemoryDecisionStore, type DecisionStore, type IdempotentDecision } from "./decision-store.js";
+import { requestHash } from "./request-hash.js";
+import { parseIdempotencyKey, parseTaxRequest } from "../validation/schemas.js";
+import { tenantIdOf, type RequestWithTenant } from "../auth/tenant-store.js";
 import { resolveItemTaxes, type RuleSource } from "./rule-source.js";
 import { defaultPartyStore, issuerProfileAt, PARTY_STORE } from "../parties/parties.controller.js";
 import { defaultRuleCatalog, RULE_CATALOG } from "../rules/rule-admin.controller.js";
@@ -46,40 +49,48 @@ export class TaxDecisionsController {
   }
 
   /**
-   * Cache de idempotência por instância (x-idempotency-key): retry de rede
-   * no cliente NÃO gera decisão duplicada. Multi-instância pede Redis/DB —
-   * evolução documentada, não silenciosa.
+   * x-idempotency-key: retry de rede no cliente NÃO gera decisão duplicada.
+   * A chave é persistida junto da decisão (vale entre instâncias e reinícios)
+   * e é exclusiva de cada tenant.
    */
-  private readonly idempotency = new Map<string, TaxCalculationResponse>();
-
   @Post("tax-decisions")
   async decide(
-    @Body() req: TaxCalculationRequest,
+    @Body() body: unknown,
+    @Req() request: RequestWithTenant,
     @Headers("x-idempotency-key") idemKey?: string,
     @Res({ passthrough: true }) res?: Response,
   ): Promise<TaxCalculationResponse> {
     try {
-      if (idemKey) {
-        const replay = this.idempotency.get(idemKey);
-        if (replay) {
-          res?.setHeader("x-idempotent-replay", "true");
-          return replay;
+      const tenantId = tenantIdOf(request);
+      const idempotency = idemKey
+        ? { key: parseIdempotencyKey(idemKey), requestHash: requestHash(body) }
+        : undefined;
+      const replay = (prior: IdempotentDecision): TaxCalculationResponse => {
+        if (prior.requestHash !== idempotency?.requestHash) {
+          throw new ConflictException({
+            error: "IDEMPOTENCY_KEY_REUSED",
+            message: "x-idempotency-key já usada com um corpo diferente",
+          });
         }
+        res?.setHeader("x-idempotent-replay", "true");
+        return prior.response;
+      };
+      if (idempotency) {
+        const prior = await this.store.findByIdempotencyKey(tenantId, idempotency.key);
+        if (prior) return replay(prior);
       }
-      const response = await this.compute(req);
-      await this.store.save(response);
-      if (idemKey) {
-        if (this.idempotency.size >= 1000) {
-          const oldest = this.idempotency.keys().next().value;
-          if (oldest !== undefined) this.idempotency.delete(oldest);
-        }
-        this.idempotency.set(idemKey, response);
-      }
-      void defaultWebhookRegistry.emit("decision.created", {
-        decisionId: response.decisionId,
-        correlationId: response.correlationId,
-        rulesetHash: response.rulesetHash,
-      });
+      const response = await this.compute(tenantId, parseTaxRequest(body));
+      const { replayOf } = await this.store.save(tenantId, response, idempotency);
+      if (replayOf) return replay(replayOf);
+      void defaultWebhookRegistry.emit(
+        "decision.created",
+        {
+          decisionId: response.decisionId,
+          correlationId: response.correlationId,
+          rulesetHash: response.rulesetHash,
+        },
+        tenantId,
+      );
       return response;
     } catch (e) {
       throw toHttp(e);
@@ -87,25 +98,22 @@ export class TaxDecisionsController {
   }
 
   @Post("tax-simulations")
-  async simulate(@Body() req: TaxCalculationRequest): Promise<TaxCalculationResponse> {
+  async simulate(@Body() body: unknown, @Req() request: RequestWithTenant): Promise<TaxCalculationResponse> {
     try {
-      return await this.compute(req);
+      return await this.compute(tenantIdOf(request), parseTaxRequest(body));
     } catch (e) {
       throw toHttp(e);
     }
   }
 
   @Get("tax-decisions/:id")
-  async findById(@Param("id") id: string): Promise<TaxCalculationResponse> {
-    const found = await this.store.findById(id);
+  async findById(@Param("id") id: string, @Req() request: RequestWithTenant): Promise<TaxCalculationResponse> {
+    const found = await this.store.findById(tenantIdOf(request), id);
     if (!found) throw new BadRequestException({ error: "NOT_FOUND", message: `decisão ${id} não encontrada` });
     return found;
   }
 
-  private async compute(req: TaxCalculationRequest): Promise<TaxCalculationResponse> {
-    if (!req?.correlationId) {
-      throw new PayloadValidationError("correlationId é obrigatório");
-    }
+  private async compute(tenantId: string, req: TaxCalculationRequest): Promise<TaxCalculationResponse> {
     // Emissor OBRIGATÓRIO (auditoria 2.7): sem partyRef não há presunção de
     // UF/regime — resposta silenciosamente errada é pior que erro explícito.
     const asOf = req.asOfDate ? new Date(req.asOfDate) : new Date();
@@ -116,7 +124,7 @@ export class TaxDecisionsController {
         "emissor obrigatório: informe context.issuer.partyRef (cadastre em POST /v1/parties)",
       );
     }
-    const party = await this.partyStore.findByIdOrTaxId(partyRef);
+    const party = await this.partyStore.findByIdOrTaxId(tenantId, partyRef);
     if (!party) {
       throw new PayloadValidationError(`emissor não encontrado: ${partyRef}`);
     }
@@ -265,6 +273,7 @@ function legalBasisToString(b: { documentType: string; number: string; year: str
 }
 
 function toHttp(e: unknown): unknown {
+  if (e instanceof HttpException) return e;
   if (e instanceof PayloadValidationError) {
     return new BadRequestException({ error: "PAYLOAD_VALIDATION", message: e.message });
   }
@@ -273,7 +282,7 @@ function toHttp(e: unknown): unknown {
   console.error("[tax-decision] erro interno:", e);
   return new InternalServerErrorException({
     error: "INTERNAL",
-    message: "erro interno ao processar a decisão — correlationId no cabeçalho de resposta",
+    message: "erro interno ao processar a decisão",
   });
 }
 

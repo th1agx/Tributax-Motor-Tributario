@@ -1,4 +1,5 @@
 import pg from "pg";
+import { poolFrom, type DbSource } from "./database.js";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { and, eq, sql } from "drizzle-orm";
 import { taxRules } from "./schema.js";
@@ -13,9 +14,8 @@ import { DateRange, icmsRuleCatalog, pisCofinsRuleCatalog, issRetentionRuleCatal
 export class PostgresRuleSource {
   protected readonly db;
 
-  constructor(databaseUrl: string) {
-    const pool = new pg.Pool({ connectionString: databaseUrl });
-    this.db = drizzle(pool);
+  constructor(source: DbSource) {
+    this.db = drizzle(poolFrom(source));
   }
 
   async loadRules(ctx: FiscalContext): Promise<readonly TaxRule[]> {

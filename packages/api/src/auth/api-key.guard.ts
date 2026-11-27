@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, HttpException, Injectable, SetMetadata } from "@nestjs/common";
+import { CanActivate, ExecutionContext, HttpException, Inject, Injectable, SetMetadata } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { EnvTenantStore, getTenantStore, type RequestWithTenant } from "./tenant-store.js";
 
@@ -21,7 +21,7 @@ export const Public = (): MethodDecorator & ClassDecorator => SetMetadata(IS_PUB
 export class ApiKeyGuard implements CanActivate {
   private readonly reflector: Reflector;
 
-  constructor(reflector: Reflector) {
+  constructor(@Inject(Reflector) reflector: Reflector) {
     this.reflector = reflector;
   }
 

@@ -52,7 +52,7 @@ Propõe uma regra, nasce `DRAFT`. Agentes de IA propõem com `origin: "AI_SUGGES
 
 ### `POST /v1/rules/{id}/transitions`
 
-Transiciona status: `DRAFT REVIEW APPROVED ACTIVE` (ou `DEPRECATED`/`REVOKED`). A transição de aprovação recusa `actor: "AI_AGENT"`, invariante do sistema.
+Transiciona status: `DRAFT REVIEW APPROVED ACTIVE` (ou `DEPRECATED`/`REVOKED`). Exige `x-admin-key`: quem age é identificado pela credencial, e a chave do agente de IA não alcança esta rota.
 
 ### `GET /v1/rules/review-queue`
 

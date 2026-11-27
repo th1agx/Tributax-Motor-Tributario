@@ -3,7 +3,7 @@ name: LegislationWatch
 # ADR-012/013: varredura semanal assistida por IA. Sem OPENAI_API_KEY roda
 # em modo offline (coleta determinística; extração sai vazia — pipeline
 # validado, custo zero). Com a secret, extrai observações e produz report.
-# Com TRIBUTAX_API_URL + TRIBUTAX_API_KEY, aplica as propostas DRAFT via API.
+# Com TRIBUTAX_API_URL + TRIBUTAX_AGENT_KEY, aplica as propostas DRAFT via API.
 
 on:
   schedule:
@@ -68,13 +68,12 @@ jobs:
       - name: Apply to API (optional — creates DRAFTs only)
         working-directory: packages/collector
         env:
-          # /v1/rules é admin-only (auditoria 3.3/3.7): sem a key o agente
-          # recebia 401 silencioso nas duas pontas
+          # o agente usa credencial própria: lê o catálogo e cria DRAFT, nada mais
           TRIBUTAX_API_URL: ${{ secrets.TRIBUTAX_API_URL }}
-          TRIBUTAX_ADMIN_KEY: ${{ secrets.TRIBUTAX_ADMIN_KEY }}
+          TRIBUTAX_AGENT_KEY: ${{ secrets.TRIBUTAX_AGENT_KEY }}
         run: |
-          if [ -z "$TRIBUTAX_API_URL" ] || [ -z "$TRIBUTAX_ADMIN_KEY" ]; then
-            echo "TRIBUTAX_API_URL/TRIBUTAX_ADMIN_KEY ausentes — pulando apply (somente report)"
+          if [ -z "$TRIBUTAX_API_URL" ] || [ -z "$TRIBUTAX_AGENT_KEY" ]; then
+            echo "TRIBUTAX_API_URL/TRIBUTAX_AGENT_KEY ausentes — pulando apply (somente report)"
             exit 0
           fi
           npx tsx ../api/src/monitoring/watch-agent.cli.ts \

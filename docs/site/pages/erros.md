@@ -13,8 +13,12 @@ Erros seguem um formato único, sempre com `error` (código estável para progra
 | `400` | `PAYLOAD_VALIDATION` | Payload inválido (tipos, campos obrigatórios, centavos não inteiro…) |
 | `400` | `WORKFLOW_POLICY` | Transição de regra inválida (ex.: IA tentando aprovar) |
 | `401` | `UNAUTHORIZED` | API key ausente/inválida/inativa, fail-closed |
-| `403` | `ADMIN_DISABLED` | Rota admin sem `TRIBUTAX_ADMIN_KEY` configurada |
-| `404` | `NOT_FOUND` | Recurso inexistente (decisão, party, página de docs) |
+| `403` | `ADMIN_DISABLED` | Rota admin sem chave de administração configurada |
+| `403` | `FORBIDDEN` | Chave do agente de IA usada fora do que ela permite |
+| `409` | `IDEMPOTENCY_KEY_REUSED` | `x-idempotency-key` repetida com outro corpo |
+| `413` |, | Corpo maior que 1 MB |
+| `400` | `NOT_FOUND` | Decisão ou parte inexistente para o seu tenant |
+| `404` |, | Página de docs inexistente |
 | `429` | `RATE_LIMITED` | Quota do tenant excedida (`rpmQuota`) |
 | `5xx` |, | Erro interno; nenhum cálculo é devolvido parcialmente |
 

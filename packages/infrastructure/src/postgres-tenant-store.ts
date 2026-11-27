@@ -1,4 +1,5 @@
-import pg from "pg";
+import type pg from "pg";
+import { poolFrom, type DbSource } from "./database.js";
 import { createHash } from "node:crypto";
 
 /**
@@ -14,8 +15,8 @@ export interface TenantRow {
 export class PostgresTenantStore {
   private readonly pool: pg.Pool;
 
-  constructor(databaseUrl: string) {
-    this.pool = new pg.Pool({ connectionString: databaseUrl });
+  constructor(source: DbSource) {
+    this.pool = poolFrom(source);
   }
 
   async findByApiKey(apiKey: string): Promise<TenantRow | undefined> {

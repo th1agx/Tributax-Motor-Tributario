@@ -1,6 +1,8 @@
-import { BadRequestException, Body, Controller, Get, Module, Optional, Inject, Param, Post } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Module, Optional, Inject, Param, Post, Req } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import type { TaxRegime, Uf } from "@tributax/domain";
+import { tenantIdOf, type RequestWithTenant } from "../auth/tenant-store.js";
+import { parseParty } from "../validation/schemas.js";
 
 /**
  * /v1/parties — perfil de partes (payload-spec §13). Regimes são intervalos
@@ -30,23 +32,30 @@ export interface Party {
   readonly establishments: readonly PartyEstablishment[];
 }
 
+/**
+ * Perfis pertencem a um tenant: o mesmo CNPJ pode existir em clientes
+ * diferentes, cada um com o seu cadastro. Dentro do tenant o CNPJ é único e
+ * recadastrar atualiza o perfil mantendo o id.
+ */
 export interface PartyStore {
-  save(party: Party): Promise<Party>;
-  findByIdOrTaxId(ref: string): Promise<Party | undefined>;
+  save(tenantId: string, party: Party): Promise<Party>;
+  findByIdOrTaxId(tenantId: string, ref: string): Promise<Party | undefined>;
 }
 
 export class InMemoryPartyStore implements PartyStore {
-  private readonly store = new Map<string, Party>();
+  private readonly tenants = new Map<string, Map<string, Party>>();
 
-  async save(party: Party): Promise<Party> {
-    const saved = { ...party, id: party.id ?? randomUUID() };
-    this.store.set(saved.id!, saved);
-    if (saved.taxId) this.store.set(saved.taxId, saved);
+  async save(tenantId: string, party: Party): Promise<Party> {
+    const parties = this.tenants.get(tenantId) ?? new Map<string, Party>();
+    this.tenants.set(tenantId, parties);
+    const saved = { ...party, id: parties.get(party.taxId)?.id ?? randomUUID() };
+    parties.set(saved.taxId, saved);
     return saved;
   }
 
-  async findByIdOrTaxId(ref: string): Promise<Party | undefined> {
-    return this.store.get(ref);
+  async findByIdOrTaxId(tenantId: string, ref: string): Promise<Party | undefined> {
+    const parties = this.tenants.get(tenantId);
+    return parties?.get(ref) ?? [...(parties?.values() ?? [])].find((p) => p.id === ref);
   }
 }
 
@@ -87,35 +96,13 @@ export class PartiesController {
   }
 
   @Post()
-  async create(@Body() body: Party): Promise<Party> {
-    if (!body?.taxId || !body?.legalName || !body?.establishments?.length) {
-      throw new BadRequestException({
-        error: "PAYLOAD_VALIDATION",
-        message: "taxId, legalName e ao menos 1 estabelecimento são obrigatórios",
-      });
-    }
-    for (const est of body.establishments) {
-      if (!est.address?.state || !est.taxRegimes?.length) {
-        throw new BadRequestException({
-          error: "PAYLOAD_VALIDATION",
-          message: "estabelecimento exige address.state e ao menos 1 intervalo de regime",
-        });
-      }
-      for (const r of est.taxRegimes) {
-        if (r.validTo !== undefined && r.validTo <= r.validFrom) {
-          throw new BadRequestException({
-            error: "PAYLOAD_VALIDATION",
-            message: `intervalo de regime inválido: [${r.validFrom}, ${r.validTo})`,
-          });
-        }
-      }
-    }
-    return this.store.save(body);
+  async create(@Body() body: unknown, @Req() request: RequestWithTenant): Promise<Party> {
+    return this.store.save(tenantIdOf(request), parseParty(body));
   }
 
   @Get(":ref")
-  async find(@Param("ref") ref: string): Promise<Party> {
-    const found = await this.store.findByIdOrTaxId(ref);
+  async find(@Param("ref") ref: string, @Req() request: RequestWithTenant): Promise<Party> {
+    const found = await this.store.findByIdOrTaxId(tenantIdOf(request), ref);
     if (!found) throw new BadRequestException({ error: "NOT_FOUND", message: `parte ${ref} não encontrada` });
     return found;
   }

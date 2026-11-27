@@ -14,14 +14,15 @@ curl -H "Authorization: Bearer $KEY" …
 
 Sem key ou key inválida `401 UNAUTHORIZED`. Autenticação é **fail-closed**: em produção nada responde sem chave (exceto documentação).
 
-## Dois níveis de chave
+## Níveis de chave
 
 | Chave | Header | O que acessa |
 |---|---|---|
 |**API key de tenant**| `x-api-key` / `Bearer` | Cálculos, simulações, parties, as rotas `/v1/tax-*` e `/v1/parties` |
-|**Admin key**| `x-admin-key` | Administração: `/v1/tenants`, `/v1/webhooks` |
+|**Admin key**| `x-admin-key` | Administração: `/v1/tenants`, `/v1/webhooks`, `/v1/rules` (inclusive aprovar) |
+|**Agent key**| `x-agent-key` | Agente de IA: ler o catálogo e criar regras em DRAFT |
 
-Uma API key de cliente **jamais** administra outros clientes, são guards separados por design ([ADR-009](/docs/adr/ADR-009-multi-tenancy.md)).
+Uma API key de cliente **jamais** administra outros clientes, são guards separados por design ([ADR-009](/docs/adr/ADR-009-multi-tenancy.md)). Partes, decisões, chaves de idempotência e webhooks pertencem a um tenant e não são visíveis aos demais. Ações administrativas ficam registradas na trilha de auditoria.
 
 ## Rate limit por tenant
 

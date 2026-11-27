@@ -114,11 +114,16 @@ Resolução de `AUTO` (registrada como inferência no trace):
 
 ## 5. `items` — itens da operação
 
+Regras de entrada: 1 a 990 itens; `unitPrice.amount` obrigatório, inteiro e não
+negativo, em BRL; valor de linha até R$ 1 bilhão; descontos não podem exceder a
+linha. O valor bruto da linha é `quantity × unitPrice`, arredondado **por linha**
+ao centavo (meio centavo para cima), antes dos descontos.
+
 ```jsonc
 [{
   "id": "string|number — referência do chamador",
   "description": "string",
-  "quantity": "number > 0",
+  "quantity": "number > 0, até 4 casas decimais",
   "unit": "UN | KG | L ... (default UN)",
   "unitPrice": { "amount": "int centavos", "currency": "BRL (default)" },
   "classification": {                    // tudo opcional no tier mínimo
@@ -293,6 +298,11 @@ Estados semanticamente distintos (nunca "sem regra = zero"):
 ---
 
 ## 13. Contrato de `/v1/parties` (perfil de partes)
+
+> Implementado hoje: `POST /v1/parties` e `GET /v1/parties/{id ou taxId}`. O
+> perfil pertence ao tenant da API key; recadastrar o mesmo `taxId` atualiza o
+> perfil e mantém o `id` (gerado pelo servidor). Os demais recursos abaixo ainda
+> não existem.
 
 Cadastro e versionamento temporal dos perfis referenciados pelo payload de cálculo.
 

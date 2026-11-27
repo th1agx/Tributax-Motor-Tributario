@@ -16,9 +16,10 @@ Guia completo em [`docs/deploy.md`](/docs/deploy.md). Resumo operacional:
 
 | Variável | Papel |
 |---|---|
-| `DATABASE_URL` | Postgres (Neon), sem ela, a API sobe com stores in-memory (dev) |
-| `TRIBUTAX_ADMIN_KEY` | Administração (tenants, webhooks). **Sem ela, rotas admin ficam desabilitadas** (fail-closed) |
-| `TRIBUTAX_API_KEYS` | Keys estáticas de dev (produção usa a tabela `tenants`) |
+| `DATABASE_URL` | Postgres (Neon). Obrigatória; sem ela só com `TRIBUTAX_ALLOW_IN_MEMORY=1` (dev) |
+| `TRIBUTAX_ADMIN_KEY` / `TRIBUTAX_ADMIN_KEYS` | Administração (tenants, regras, webhooks). **Sem chave, rotas admin ficam desabilitadas** (fail-closed) |
+| `TRIBUTAX_AGENT_KEY` | Agente legislativo: só lê o catálogo e cria DRAFT |
+| `TRIBUTAX_API_KEYS` | Keys estáticas do modo em memória (produção usa a tabela `tenants`) |
 | `TRIBUTAX_WEBHOOK_SECRET` | Segredo HMAC dos deliveries |
 | `RATE_LIMIT_RPM` | Default de quota quando o tenant não tem própria |
 
@@ -26,7 +27,7 @@ Guia completo em [`docs/deploy.md`](/docs/deploy.md). Resumo operacional:
 
 ```bash
 cd packages/infrastructure && npx drizzle-kit migrate   # schema base
-DATABASE_URL=… node scripts/migrate-custom.mjs          # 01 vigências disjuntas, 02 pgvector, 03 tenants
+DATABASE_URL=… node scripts/migrate-custom.mjs          # vigências, pgvector, tenants, isolamento (05)
 # sem psql na máquina? o migrate-custom usa node+pg
 ```
 

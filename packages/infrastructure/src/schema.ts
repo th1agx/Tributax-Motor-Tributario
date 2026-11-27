@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { customType, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 
 /**
@@ -62,6 +63,10 @@ export const taxDecisions = pgTable(
   "tax_decisions",
   {
     decisionId: uuid("decision_id").primaryKey().defaultRandom(),
+    // colunas e índice criados por drizzle/custom/05_tenant_isolation.sql
+    tenantId: varchar("tenant_id", { length: 64 }).notNull(),
+    idempotencyKey: varchar("idempotency_key", { length: 200 }),
+    requestHash: varchar("request_hash", { length: 64 }),
     correlationId: varchar("correlation_id", { length: 128 }).notNull(),
     engineVersion: varchar("engine_version", { length: 32 }).notNull(),
     rulesetHash: varchar("ruleset_hash", { length: 16 }).notNull(),
@@ -73,17 +78,23 @@ export const taxDecisions = pgTable(
   (t) => ({
     correlation: index("tax_decisions_correlation").on(t.correlationId),
     asOf: index("tax_decisions_as_of").on(t.asOfDate),
+    tenantIdempotency: uniqueIndex("tax_decisions_tenant_idempotency")
+      .on(t.tenantId, t.idempotencyKey)
+      .where(sql`idempotency_key IS NOT NULL`),
   }),
 );
 
 /** Perfil de partes (payload-spec §13): regimes como intervalos temporais. */
 export const parties = pgTable("parties", {
   id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: varchar("tenant_id", { length: 64 }).notNull(),
   taxId: varchar("tax_id", { length: 20 }).notNull(),
   legalName: text("legal_name").notNull(),
   profile: jsonb("profile").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => ({
+  tenantTaxId: uniqueIndex("parties_tenant_tax_id").on(t.tenantId, t.taxId),
+}));
 
 /**
  * Vigências disjuntas garantidas por constraint de exclusão (ADR-003).

@@ -1,8 +1,10 @@
-import { Body, Controller, Get, Inject, Injectable, Module, Optional, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Inject, Injectable, Module, Optional, Post, Req, UseGuards } from "@nestjs/common";
 import { BadRequestException } from "@nestjs/common";
 import { createHmac, randomUUID } from "node:crypto";
 import { AdminGuard } from "../auth/admin.guard.js";
 import { Public } from "../auth/api-key.guard.js";
+import type { RequestWithActor } from "../auth/admin-identity.js";
+import { audit, AUDIT_LOG, defaultAuditLog, type AuditLog } from "../audit/audit-log.js";
 
 /**
  * Webhooks (integração 5★): o cliente registra URLs e recebe eventos com
@@ -10,8 +12,9 @@ import { Public } from "../auth/api-key.guard.js";
  * falha de webhook nunca derruba a decisão fiscal; retry/fila persistente
  * é evolução quando houver SLA de entrega.
  *
- * Eventos: decision.created (decisão persistida), rule.proposal.created
- * (nova proposta no catálogo — inclusive AI_SUGGESTED).
+ * Eventos: decision.created (decisão persistida; entregue SÓ aos webhooks do
+ * tenant dono da decisão) e rule.proposal.created (nova proposta no catálogo
+ * global — inclusive AI_SUGGESTED).
  */
 
 export type WebhookEvent = "decision.created" | "rule.proposal.created";
@@ -20,13 +23,16 @@ export interface WebhookSink {
   readonly id: string;
   readonly url: string;
   readonly events: readonly WebhookEvent[];
+  readonly tenantId?: string;
 }
 
 export interface WebhookRegistry {
-  add(url: string, events: readonly WebhookEvent[]): Promise<WebhookSink>;
+  add(url: string, events: readonly WebhookEvent[], tenantId?: string): Promise<WebhookSink>;
   list(): Promise<readonly WebhookSink[]>;
-  emit(event: WebhookEvent, payload: unknown): Promise<readonly PromiseSettledResult<unknown>[]>;
+  emit(event: WebhookEvent, payload: unknown, tenantId?: string): Promise<readonly PromiseSettledResult<unknown>[]>;
 }
+
+const EVENTS: readonly WebhookEvent[] = ["decision.created", "rule.proposal.created"];
 
 @Injectable()
 export class InMemoryWebhookRegistry implements WebhookRegistry {
@@ -37,7 +43,7 @@ export class InMemoryWebhookRegistry implements WebhookRegistry {
     this.fetchImpl = fetchImpl;
   }
 
-  async add(url: string, events: readonly WebhookEvent[]): Promise<WebhookSink> {
+  async add(url: string, events: readonly WebhookEvent[], tenantId?: string): Promise<WebhookSink> {
     if (!/^https?:\/\//.test(url)) {
       throw new BadRequestException({ error: "PAYLOAD_VALIDATION", message: "url deve ser http(s)" });
     }
@@ -55,10 +61,19 @@ export class InMemoryWebhookRegistry implements WebhookRegistry {
       if (e instanceof BadRequestException) throw e;
       throw new BadRequestException({ error: "PAYLOAD_VALIDATION", message: "url inválida" });
     }
-    if (!events?.length) {
+    if (!Array.isArray(events) || events.length === 0) {
       throw new BadRequestException({ error: "PAYLOAD_VALIDATION", message: "informe ao menos 1 evento" });
     }
-    const sink: WebhookSink = { id: randomUUID(), url, events: [...events] };
+    if (events.some((e) => !EVENTS.includes(e))) {
+      throw new BadRequestException({ error: "PAYLOAD_VALIDATION", message: `eventos válidos: ${EVENTS.join(", ")}` });
+    }
+    if (events.includes("decision.created") && (typeof tenantId !== "string" || tenantId === "")) {
+      throw new BadRequestException({
+        error: "PAYLOAD_VALIDATION",
+        message: "tenantId é obrigatório para decision.created (a entrega é restrita ao dono da decisão)",
+      });
+    }
+    const sink: WebhookSink = { id: randomUUID(), url, events: [...events], ...(tenantId ? { tenantId } : {}) };
     this.sinks.push(sink);
     return sink;
   }
@@ -67,7 +82,7 @@ export class InMemoryWebhookRegistry implements WebhookRegistry {
     return [...this.sinks];
   }
 
-  async emit(event: WebhookEvent, payload: unknown): Promise<readonly PromiseSettledResult<unknown>[]> {
+  async emit(event: WebhookEvent, payload: unknown, tenantId?: string): Promise<readonly PromiseSettledResult<unknown>[]> {
     const body = JSON.stringify({ event, sentAt: new Date().toISOString(), data: payload });
     const secret = process.env.TRIBUTAX_WEBHOOK_SECRET ?? "";
     const signature = secret
@@ -76,6 +91,7 @@ export class InMemoryWebhookRegistry implements WebhookRegistry {
 
     const deliveries = this.sinks
       .filter((s) => s.events.includes(event))
+      .filter((s) => event !== "decision.created" || (tenantId !== undefined && s.tenantId === tenantId))
       .map(async (s) =>
         this.fetchImpl(s.url, {
           method: "POST",
@@ -85,6 +101,8 @@ export class InMemoryWebhookRegistry implements WebhookRegistry {
             ...(signature ? { "x-tributax-signature": `sha256=${signature}` } : {}),
           },
           body,
+          // um redirect poderia levar a entrega a um host interno (SSRF)
+          redirect: "error",
           // quem consome webhook não pode pendurar a decisão fiscal
           signal: AbortSignal.timeout(5_000),
         }),
@@ -107,16 +125,32 @@ export const WEBHOOK_REGISTRY = "WEBHOOK_REGISTRY";
 export class WebhooksController {
   private readonly registry: WebhookRegistry;
 
-  constructor(@Optional() @Inject(WEBHOOK_REGISTRY) registry?: WebhookRegistry) {
+  private readonly auditLog: AuditLog;
+
+  constructor(
+    @Optional() @Inject(WEBHOOK_REGISTRY) registry?: WebhookRegistry,
+    @Optional() @Inject(AUDIT_LOG) auditLog?: AuditLog,
+  ) {
     this.registry = registry ?? defaultWebhookRegistry;
+    this.auditLog = auditLog ?? defaultAuditLog;
   }
 
   @Post()
-  async create(@Body() body: { url?: string; events?: readonly WebhookEvent[] }): Promise<WebhookSink> {
-    if (!body?.url) {
+  async create(
+    @Body() body: { url?: string; events?: readonly WebhookEvent[]; tenantId?: string },
+    @Req() req: RequestWithActor,
+  ): Promise<WebhookSink> {
+    if (typeof body?.url !== "string" || body.url === "") {
       throw new BadRequestException({ error: "PAYLOAD_VALIDATION", message: "url é obrigatória" });
     }
-    return this.registry.add(body.url, body.events ?? []);
+    const sink = await this.registry.add(body.url, body.events ?? [], body.tenantId);
+    await audit(this.auditLog, {
+      actor: req.tributaxActor?.id ?? "unknown",
+      action: "webhook.create",
+      target: sink.id,
+      details: { url: sink.url, events: sink.events, ...(sink.tenantId ? { tenantId: sink.tenantId } : {}) },
+    });
+    return sink;
   }
 
   @Get()

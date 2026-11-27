@@ -53,13 +53,21 @@ describe("ApiKeyGuard + tenants (ADR-009)", () => {
 
     const ok: RequestWithTenant = { headers: { "x-api-key": "k-1" } };
     expect(await guard.canActivate(ctx(ok))).toBe(true);
-    expect(ok.tributaxTenant?.id).toBe("env-key-1");
+    expect(ok.tributaxTenant?.id).toMatch(/^env-[0-9a-f]{16}$/);
 
     const bearer: RequestWithTenant = { headers: { authorization: "Bearer k-2" } };
     expect(await guard.canActivate(ctx(bearer))).toBe(true);
 
     await expect(guard.canActivate(ctx({ headers: { "x-api-key": "errada" } }))).rejects.toThrow();
     await expect(guard.canActivate(ctx({ headers: {} }))).rejects.toThrow(/ausente/);
+  });
+
+  it("o id do tenant deriva da key: remover outra key não troca o dono dos dados", async () => {
+    process.env.TRIBUTAX_API_KEYS = "k-1,k-2";
+    const store = new EnvTenantStore();
+    const before = (await store.findByApiKey("k-2"))?.id;
+    process.env.TRIBUTAX_API_KEYS = "k-2";
+    expect((await store.findByApiKey("k-2"))?.id).toBe(before);
   });
 
   it("store custom (Postgres em prod): key inválida/inativa é 401", async () => {
@@ -131,9 +139,17 @@ describe("RateLimitGuard (token bucket por tenant)", () => {
     expect(guard.canActivate(ctx(b))).toBe(true);
   });
 
+  it("sem tenant, trocar o header não escapa do limite (chave é o IP)", () => {
+    const guard = new RateLimitGuard();
+    const req = (key: string): RequestWithTenant => ({ headers: { "x-api-key": key }, ip: "10.0.0.1" });
+    guard.canActivate(ctx(req("a")));
+    guard.canActivate(ctx(req("b")));
+    expect(() => guard.canActivate(ctx(req("c")))).toThrow();
+  });
+
   it("recarrega com o tempo (refill)", () => {
     const guard = new RateLimitGuard();
-    const req: RequestWithTenant = { headers: { "x-api-key": "recarga" } };
+    const req: RequestWithTenant = { headers: {}, ip: "recarga" };
     guard.canActivate(req ? ctx(req) : (req as never));
     guard.canActivate(ctx(req));
     expect(() => guard.canActivate(ctx(req))).toThrow();

@@ -16,10 +16,11 @@ describe("Webhooks — registro e entrega assinada", () => {
   it("entrega só para sinks inscritos no evento, com HMAC do corpo", async () => {
     process.env.TRIBUTAX_WEBHOOK_SECRET = "whsec-test";
     const reg = new InMemoryWebhookRegistry(fetchImpl);
-    await reg.add("https://cli.example/hook", ["decision.created"]);
+    await reg.add("https://cli.example/hook", ["decision.created"], "t-1");
     await reg.add("https://outro.example/hook", ["rule.proposal.created"]);
+    await reg.add("https://terceiro.example/hook", ["decision.created"], "t-2");
 
-    await reg.emit("decision.created", { decisionId: "d1" });
+    await reg.emit("decision.created", { decisionId: "d1" }, "t-1");
 
     expect(deliveries).toHaveLength(1); // só o sink certo recebeu
     const d = deliveries[0]!;
@@ -37,9 +38,15 @@ describe("Webhooks — registro e entrega assinada", () => {
   it("sink fora do ar não propaga a falha (decisão fiscal continua)", async () => {
     const broken = (async () => new Response(" fora", { status: 503 })) as unknown as typeof fetch;
     const reg = new InMemoryWebhookRegistry(broken);
-    await reg.add("https://caido.example/hook", ["decision.created"]);
-    const results = await reg.emit("decision.created", {});
+    await reg.add("https://caido.example/hook", ["decision.created"], "t-1");
+    const results = await reg.emit("decision.created", {}, "t-1");
     expect(results[0]!.status).toBe("rejected"); // isolado, não lançado
+  });
+
+  it("decision.created sem dono não é entregue a ninguém", async () => {
+    const reg = new InMemoryWebhookRegistry(fetchImpl);
+    await reg.add("https://cli.example/hook", ["decision.created"], "t-1");
+    expect(await reg.emit("decision.created", {})).toHaveLength(0);
   });
 
   it("url inválida e sem eventos são rejeitadas na carga", async () => {

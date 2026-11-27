@@ -44,13 +44,13 @@ async function main(): Promise<void> {
     }[];
   };
 
-  // catálogo via API — /v1/rules exige admin key (auditoria 3.3/3.7)
-  const adminKey = process.env.TRIBUTAX_ADMIN_KEY ?? process.env.TRIBUTAX_API_KEY ?? "";
-  if (!adminKey) {
-    console.error("[watch-agent] TRIBUTAX_ADMIN_KEY ausente — o catálogo é admin-only; configure a env");
+  // catálogo via API — o agente usa a chave própria: lê e propõe DRAFT, nada mais
+  const agentKey = process.env.TRIBUTAX_AGENT_KEY ?? "";
+  if (!agentKey) {
+    console.error("[watch-agent] TRIBUTAX_AGENT_KEY ausente — configure a env (a mesma da API)");
     process.exit(1);
   }
-  const authHeaders = { "x-admin-key": adminKey, "content-type": "application/json" };
+  const authHeaders = { "x-agent-key": agentKey, "content-type": "application/json" };
 
   const res = await fetch(`${args.api}/v1/rules`, { headers: authHeaders });
   if (!res.ok) throw new Error(`falha ao ler catálogo: HTTP ${res.status}`);

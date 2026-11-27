@@ -29,7 +29,8 @@ marcada como `NEEDS_REVIEW` (nunca suposição silenciosa).
 
 - API key por tenant: header `x-api-key` ou `Authorization: Bearer` (401 sem/inválida).
 - Rate limit por tenant (token bucket; 429 `RATE_LIMITED` ao exceder).
-- Administração exige `x-admin-key` distinta (TRIBUTAX_ADMIN_KEY).
+- Administração (inclusive `/v1/rules`) exige `x-admin-key`; o agente de IA usa `x-agent-key` (só lê e cria DRAFT).
+- Dados são isolados por tenant. Entrada inválida responde 400; até 990 itens por requisição.
 
 ## Contrato de valores
 

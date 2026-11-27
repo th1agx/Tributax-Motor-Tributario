@@ -9,12 +9,13 @@ Registre URLs que recebem eventos (admin, `x-admin-key`):
 ```bash
 curl -X POST {BASE_URL}/v1/webhooks \
   -H "x-admin-key: $ADMIN_KEY" -H "Content-Type: application/json" \
-  -d '{ "url": "https://seu-erp.com/hooks/tributax", "events": ["decision.created", "rule.proposal.created"] }'
+  -d '{ "url": "https://seu-erp.com/hooks/tributax", "tenantId": "<uuid do tenant>",
+        "events": ["decision.created", "rule.proposal.created"] }'
 ```
 
 | Evento | Dispara quando |
 |---|---|
-| `decision.created` | Uma decisão foi calculada e persistida |
+| `decision.created` | Uma decisão do tenant `tenantId` foi persistida (campo obrigatório para este evento) |
 | `rule.proposal.created` | O agente legislativo propôs um DRAFT (`AI_SUGGESTED`) para revisão humana |
 
 ### Assinatura HMAC
@@ -41,6 +42,9 @@ Delivery: POST com timeout de 5s, `Promise.allSettled` (um destino lento não at
 Envie `x-idempotency-key` (ex.: o id do pedido no seu ERP):
 
 - **Primeira chamada**: calcula, persiste e devolve `201`.
-- **Reenvio com a mesma key**: devolve a **mesma decisão** (sem recalcular nem duplicar), com header `x-idempotent-replay: true`.
+- **Reenvio com a mesma key e o mesmo corpo**: devolve a **mesma decisão** (sem recalcular nem duplicar), com header `x-idempotent-replay: true`.
+- **Mesma key com corpo diferente**: `409 IDEMPOTENCY_KEY_REUSED`.
+
+A key tem até 200 caracteres, vale por tenant e é persistida junto da decisão.
 
 É o padrão seguro para: retry de rede, filas que reentregam, checkout que reenvia. O [SDK](#/sdk) expõe como `idempotencyKey` nas options.

@@ -161,13 +161,13 @@ async function main(): Promise<void> {
     // existe; o fluxo oficial é diff do report contra o catálogo + POST de
     // propostas DRAFT AI_SUGGESTED — exatamente o que o watch-agent faz.
     // Reimplementado aqui para o --apply funcionar de ponta a ponta.
-    const adminKey = process.env.TRIBUTAX_ADMIN_KEY ?? process.env.TRIBUTAX_API_KEY ?? "";
-    if (!adminKey) {
-      console.error("[rag-watch] --apply exige TRIBUTAX_ADMIN_KEY (catálogo é admin-only)");
+    const agentKey = process.env.TRIBUTAX_AGENT_KEY ?? "";
+    if (!agentKey) {
+      console.error("[rag-watch] --apply exige TRIBUTAX_AGENT_KEY (a mesma configurada na API)");
       if (storeCloser) await storeCloser();
       process.exit(1);
     }
-    const authHeaders = { "x-admin-key": adminKey, "content-type": "application/json" };
+    const authHeaders = { "x-agent-key": agentKey, "content-type": "application/json" };
 
     const rulesRes = await fetch(`${args.api}/v1/rules`, { headers: authHeaders });
     if (!rulesRes.ok) {

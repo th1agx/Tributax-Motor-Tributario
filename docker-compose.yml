@@ -15,6 +15,7 @@ services:
       timeout: 3s
       retries: 10
 
+  # a api só sobe com o banco migrado (README "Migrations e seed")
   api:
     build:
       context: .

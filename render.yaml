@@ -1,5 +1,6 @@
 # Deploy de um clique no Render (botão no README).
 # O banco recomendado é o Neon (free tier não pausa); este yaml só sobe a API.
+# A API NÃO sobe sem as migrations aplicadas (docs/deploy.md).
 services:
   - type: web
     name: tributax-api
@@ -11,9 +12,10 @@ services:
       - key: DATABASE_URL
         sync: false # cole a connection string do Neon no painel (ou via CLI)
       - key: TRIBUTAX_ADMIN_KEY
-        sync: false # cole A MESMA chave gravada como secret TRIBUTAX_ADMIN_KEY
-                    # do repo (GitHub Actions) — o workflow de monitoração
-                    # precisa dela para aplicar DRAFTs nesta instância
+        sync: false # administração (tenants, regras, webhooks); fica só com pessoas
+      - key: TRIBUTAX_AGENT_KEY
+        sync: false # chave do agente legislativo (diferente da admin); mesma do secret
+                    # TRIBUTAX_AGENT_KEY no GitHub Actions
       - key: RATE_LIMIT_RPM
         value: "240"
       - key: RATE_LIMIT_BURST

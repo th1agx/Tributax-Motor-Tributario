@@ -12,7 +12,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/stack-Node%2022%20%7C%20NestJS%20%7C%20Drizzle%20%7C%20Postgres%2016-0ea5e9" alt="stack"/>
-  <img src="https://img.shields.io/badge/testes-208%20verdes-16a34a" alt="testes"/>
+  <img src="https://img.shields.io/badge/testes-260%20verdes-16a34a" alt="testes"/>
   <img src="https://img.shields.io/badge/cobertura%20ICMS-27%2F27%20UFs-0f766e" alt="ICMS"/>
   <img src="https://img.shields.io/badge/TS-strict%20%7C%20exactOptionalPropertyTypes-3178c6" alt="TypeScript"/>
 </p>
@@ -120,8 +120,10 @@ packages/
   sdk/              # cliente TypeScript: retry/backoff, erros tipados, idempotencyKey
 ```
 
-Multi-tenant com quota por empresa (ADR-009): API keys guardadas como sha256,
-rate limit por tenant, administração por `x-admin-key` (fail-closed).
+Multi-tenant (ADR-009): partes, decisões, chaves de idempotência e webhooks são
+isolados por tenant (filtro na aplicação + Row Level Security no Postgres), API
+keys guardadas como sha256, rate limit por tenant, administração com chave
+individual e trilha de auditoria, tudo fail-closed.
 
 ## Começando
 
@@ -129,9 +131,16 @@ rate limit por tenant, administração por `x-admin-key` (fail-closed).
 git clone https://github.com/th1agx/Tributax-Motor-Tributario.git
 cd Tributax-Motor-Tributario
 npm install
-docker compose up -d      # Postgres 16 + pgvector
-npm run build && npm start  # API em :3000
-npm test                  # 208 testes
+docker compose up -d postgres   # Postgres 16 + pgvector
+npm run build
+npm test
+```
+
+A API só sobe com o banco migrado (comandos abaixo). Para experimentar sem banco,
+com o opt-in explícito (nada é persistido):
+
+```bash
+TRIBUTAX_ALLOW_IN_MEMORY=1 TRIBUTAX_API_KEYS=chave-dev npm start   # API em :3000
 ```
 
 Migrations e seed:
@@ -139,6 +148,8 @@ Migrations e seed:
 ```bash
 cd packages/infrastructure && npx drizzle-kit migrate
 cd ../.. && DATABASE_URL=... node scripts/migrate-custom.mjs   # sem psql
+DATABASE_URL=... npm run seed --workspace=@tributax/infrastructure
+DATABASE_URL=... npm start
 ```
 
 ### Usando a API
@@ -178,20 +189,20 @@ Ferramentas: `tributax_simulate_taxes`, `tributax_decide_taxes`, `tributax_list_
 cd packages/collector
 OPENAI_API_KEY=... WATCH_RSS_FEEDS="https://.../rss" \
   npx tsx src/agent/rag-watch.cli.ts --tribute ICMS --uf RJ --out watch-report.json
-# cria apenas DRAFTs AI_SUGGESTED contra a API (exige a admin key):
-TRIBUTAX_ADMIN_KEY=... npx tsx ../api/src/monitoring/watch-agent.cli.ts \
+# cria apenas DRAFTs AI_SUGGESTED contra a API (exige a chave do agente):
+TRIBUTAX_AGENT_KEY=... npx tsx ../api/src/monitoring/watch-agent.cli.ts \
   --api https://... --report watch-report.json --apply
 ```
 
 Rodada semanal automatizada em `.github/workflows/legislation-watch.yml` (matriz de
-alvos, dry-run + apply opcional com `TRIBUTAX_ADMIN_KEY`).
+alvos, dry-run + apply opcional com `TRIBUTAX_AGENT_KEY`).
 
 **Estado real do agente (validado 2026-09)**: o ciclo funciona ponta a ponta com
 **fonte pública real** — o [Querido Diário](https://queridodiario.ok.org.br) coleta
 diários municipais (uso principal: ISS, cuja alíquota é lei municipal; município
 específico via `WATCH_QD_TERRITORY_ID`), o pipeline indexa/recupera, o diff gera
 alertas com fonte e os DRAFTs `AI_SUGGESTED` são criados via API — e a **IA não
-consegue aprovar** (só humano com admin key ativa). Coleta real demonstrada: 50
+consegue aprovar** (a chave do agente não alcança as transições). Coleta real demonstrada: 50
 diários municipais com menções a ISS numa varredura de 7 dias.
 
 **LLM 100% gratuito, sem cartão**: a extração roda com `GEMINI_API_KEY`

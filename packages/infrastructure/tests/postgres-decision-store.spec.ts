@@ -22,16 +22,16 @@ d("PostgresDecisionStore — integração", () => {
       derivedTier: "MINIMAL",
       response: { outcome: "TAXED", amountCents: 18000 },
     };
-    await store.save(decision);
-    const found = await store.findById(decision.decisionId);
+    await store.save("it-tenant", decision);
+    const found = await store.findById("it-tenant", decision.decisionId);
     expect(found).toBeDefined();
     expect(found?.correlationId).toBe("it-1");
     expect((found?.response as { amountCents: number }).amountCents).toBe(18000);
   });
 
-  it("id inexistente → undefined; id não-UUID → erro claro", async () => {
+  it("id inexistente ou não-UUID → undefined", async () => {
     const store = new PostgresDecisionStore(DATABASE_URL!);
-    expect(await store.findById(randomUUID())).toBeUndefined();
-    await expect(store.findById("não-uuid")).rejects.toThrow(/UUID/);
+    expect(await store.findById("it-tenant", randomUUID())).toBeUndefined();
+    expect(await store.findById("it-tenant", "não-uuid")).toBeUndefined();
   });
 });
