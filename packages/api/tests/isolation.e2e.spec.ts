@@ -72,7 +72,9 @@ describe("isolamento multi-tenant e validação (e2e)", () => {
       ],
     }).compile();
     app = moduleRef.createNestApplication(new ExpressAdapter());
-    await app.init();
+    // porta aberta uma vez: sem isso o supertest abre e fecha o servidor a cada
+    // request e as requisições concorrentes se derrubam (ECONNRESET)
+    await app.listen(0, "127.0.0.1");
     await http().post("/v1/parties").set(A).send(party("MG", "NORMAL")).expect(201);
   });
 
